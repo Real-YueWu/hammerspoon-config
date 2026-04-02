@@ -1,0 +1,14 @@
+{
+    "name": "SleepGuard",
+    "version": "1.0",
+    "author": "Yue Wu <wuyue8848@gmail.com>",
+    "homepage": "",
+    "license": "MIT",
+    "desc": "根据显示器与供电状态自动管理防休眠",
+    "tags": [
+        "sleep",
+        "caffeinate",
+        "display",
+        "battery"
+    ]
+}
