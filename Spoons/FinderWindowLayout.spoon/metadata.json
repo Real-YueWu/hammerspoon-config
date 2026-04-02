@@ -1,0 +1,14 @@
+{
+    "name": "FinderWindowLayout",
+    "version": "1.0",
+    "author": "Yue Wu <wuyue8848@gmail.com>",
+    "homepage": "",
+    "license": "MIT",
+    "desc": "统一控制 Finder 新打开窗口的默认大小与位置",
+    "tags": [
+        "finder",
+        "window",
+        "layout",
+        "automation"
+    ]
+}
