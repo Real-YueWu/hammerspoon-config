@@ -13,6 +13,12 @@
 - 会根据当前屏幕比例自动修正窗口宽度，以保持不同屏幕下的窗口长宽比一致。
 - 当当前 Finder 窗口是 dmg 挂载卷窗口时，跳过尺寸调整，保留其预设比例。
 
+路径画像策略：
+
+- 当你手动修改某个 POSIX 绝对路径对应的 Finder 窗口大小后，会记录该路径的宽和高。
+- 下次打开同一路径时，会优先使用该路径自己的宽高，而不是全局默认值。
+- 路径画像保存在临时文件中，mac 重启后会自动失效并被清空。
+
 低开销触发策略：
 
 - 轮询不再因 Finder 前台而“总是触发”。
@@ -41,15 +47,21 @@ GlobalConfig = {
             h = 0.84,
         },
 
-                retry_delays = {0, 0.25},
+        retry_delays = {0.05},
         poll_interval = 0.6,
         match_tolerance = 2,
-                enable_aspect_adaptive_width = true,
-                reference_screen_aspect_ratio = 16 / 9,
-                max_adaptive_width_ratio = 0.95,
-                activation_window_seconds = 1.5,
-                min_queue_interval = 0.30,
-                skip_disk_image_window = true,
+        enable_aspect_adaptive_width = true,
+        reference_screen_aspect_ratio = 16 / 9,
+        max_adaptive_width_ratio = 0.95,
+        activation_window_seconds = 1.5,
+        min_queue_interval = 0.30,
+        skip_disk_image_window = true,
+        enable_path_profiles = true,
+        path_profile_storage_path = "/tmp/finder_window_layout_profiles.json",
+        path_profile_record_suppression_seconds = 1.0,
+        enable_path_profile_menubar = true,
+        path_profile_menubar_title = "🗂",
+        path_profile_menubar_tooltip = "路径画像",
         debug = true,
     },
 }
@@ -173,6 +185,97 @@ GlobalConfig = {
 - 可能后果：
   - 关闭后，某些安装镜像的引导窗口布局会被改写。
 
+### `enable_path_profiles = true`
+
+- 含义：是否启用路径画像学习与应用。
+- 调整影响：
+  - `true`：当你手动修改某路径窗口大小后，会记录该路径的宽和高，下次打开该路径时优先用自己的尺寸。
+  - `false`：完全只走全局默认规则，不学习也不应用路径画像。
+- 可能后果：
+  - 开启后会引入少量状态维护和文件读写，但只发生在路径画像变化时。
+
+### `path_profile_storage_path = "/tmp/finder_window_layout_profiles.json"`
+
+- 含义：路径画像存储文件。
+- 调整影响：
+  - 放在 `/tmp` 下：符合“重启后自动清空”的要求。
+  - 换到其他目录：会变成持久化存储，不再自动删除。
+- 可能后果：
+  - 如果把路径改到非临时目录，重启后画像可能还在。
+
+### `path_profile_record_suppression_seconds = 1.0`
+
+- 含义：你刚调整过窗口后，等待多久才允许把新尺寸写回路径画像。
+- 调整影响：
+  - 更小：更快学习用户手动改动。
+  - 更大：更稳，不容易把我们自己的自动调整误记成手动改动。
+- 可能后果：
+  - 太小可能把自动调整误写进画像表。
+  - 太大可能让你刚改完的尺寸晚一点才被记录。
+
+### `enable_path_profile_menubar = true`
+
+- 含义：是否显示路径画像状态栏图标。
+- 调整影响：
+  - `true`：显示状态栏入口，可查看/删除路径画像。
+  - `false`：隐藏图标，但路径画像学习与应用仍可继续。
+- 可能后果：
+  - 关闭后你无法直接从状态栏管理画像表。
+
+### `path_profile_menubar_title = "🗂"`
+
+- 含义：状态栏图标/标题文本。
+- 调整影响：
+  - 可改成任意 emoji 或短文本。
+  - 也可以留空，但通常不建议。
+- 可能后果：
+  - 过长的文本会占用更多状态栏空间。
+
+### `path_profile_menubar_tooltip = "路径画像"`
+
+- 含义：鼠标悬停在状态栏图标上时显示的提示文本。
+- 调整影响：
+  - 可改成更符合你习惯的说明。
+- 可能后果：
+  - 没有明显风险，主要影响可读性。
+
+### `path_profile_menu_display_mode = "smart"`
+
+- 含义：路径画像在状态栏菜单中的显示模式。
+- 可选模式：
+  - `absolute`：显示 POSIX 绝对路径，如 `/Users/xxx/Desktop/Folder`
+  - `tilde`：显示家目录缩写路径，如 `~/Desktop/Folder`
+  - `home_relative`：显示家目录相对路径，如 `Desktop/Folder`
+  - `basename`：只显示最后一级文件夹名，如 `Folder`
+  - `tail` / `tail_n`：显示末尾多级目录，如 `Desktop/Folder`、`Work/Projects/Folder`
+  - `volume_relative`：显示挂载卷相对路径，如 `MyDisk/Folder`
+  - `smart`：智能模式；家目录下优先显示 `~/...`，外接磁盘优先显示 `卷名/路径`，其他路径优先显示末尾多级目录
+- 调整影响：
+  - `absolute` 最完整，但菜单更长。
+  - `basename` 最短，但容易出现重名。
+  - `tail` 与 `smart` 在信息量和紧凑度之间更平衡。
+- 可能后果：
+  - 过短的模式（例如 `basename`）会在不同目录同名时变得不够直观。
+
+### `path_profile_menu_tail_components = 2`
+
+- 含义：`tail` / `smart` 模式下显示末尾多少级目录。
+- 调整影响：
+  - 数值更小：更短更紧凑。
+  - 数值更大：更具体，但菜单更长。
+- 可能后果：
+  - 太小会增加同名冲突。
+  - 太大则会让菜单变长，压缩状态栏可读性。
+
+## 路径画像菜单
+
+- 点击状态栏图标后，会展开当前已记录路径的下拉菜单。
+- 当前正在打开的路径，会以勾选状态标记出来，便于快速识别。
+- 左键点击某个路径项，会从画像表中删除该路径，并恢复该路径的默认模式。
+- 菜单底部提供 `清除所有路径画像`，用于一键清空全部记录。
+- 如果 `enable_path_profile_menubar = false`，则不显示该状态栏图标，但路径画像学习与应用仍可继续。
+- 菜单中的路径显示格式受 `path_profile_menu_display_mode` 控制。
+
 ### `debug = false`
 
 - 含义：是否输出日志。
@@ -197,6 +300,9 @@ GlobalConfig = {
 - `调整跳过`: 当前没有 Finder 窗口。
 - `调整失败`: AppleScript 执行失败或返回异常。
 - `调整后未达预期`: 已尝试调整，但尺寸仍未匹配目标。
+- `记录路径画像`: 检测到某路径窗口大小变化并已保存新宽高。
+- `删除路径画像`: 通过菜单删除某条路径记录。
+- `清空全部路径画像`: 通过菜单清空所有记录。
 
 ## 加载方式
 

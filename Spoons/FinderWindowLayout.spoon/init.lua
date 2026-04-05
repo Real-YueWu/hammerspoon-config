@@ -30,6 +30,14 @@ obj.enable_aspect_adaptive_width = true
 obj.reference_screen_aspect_ratio = 16 / 9
 obj.max_adaptive_width_ratio = 0.95
 obj.skip_disk_image_window = true
+obj.enable_path_profiles = true
+obj.path_profile_storage_path = "/tmp/finder_window_layout_profiles.json"
+obj.path_profile_record_suppression_seconds = 1.0
+obj.enable_path_profile_menubar = true
+obj.path_profile_menubar_title = "🗂"
+obj.path_profile_menubar_tooltip = "路径画像"
+obj.path_profile_menu_display_mode = "smart"
+obj.path_profile_menu_tail_components = 2
 obj.debug = false
 
 local function shallow_copy_table(value)
@@ -64,6 +72,14 @@ function obj:_reset_runtime_state()
         last_window_count = nil,
         last_finder_activated_at = nil,
         last_queue_at = nil,
+        last_layout_adjust_at = nil,
+        current_front_path = nil,
+        current_front_window_size = nil,
+        path_profiles = {},
+        last_observed_path_sizes = {},
+        disk_image_volume_cache = {},
+        profile_menubar = nil,
+        boot_fingerprint = nil,
     }
 end
 
@@ -72,6 +88,457 @@ function obj:_is_in_activation_window(now_ts)
         return false
     end
     return (now_ts - self.state.last_finder_activated_at) <= self.activation_window_seconds
+end
+
+function obj:_get_boot_fingerprint()
+    local command = "/usr/sbin/sysctl -n kern.boottime"
+    local output, status = hs.execute(command)
+    if not status then
+        return "unknown"
+    end
+
+    return (output or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+function obj:_resolve_profile_storage_path()
+    return self.path_profile_storage_path or "/tmp/finder_window_layout_profiles.json"
+end
+
+function obj:_normalize_posix_path(path)
+    if type(path) ~= "string" or path == "" then
+        return nil
+    end
+
+    if path ~= "/" then
+        path = path:gsub("/+$", "")
+    end
+
+    return path
+end
+
+function obj:_get_home_directory()
+    return os.getenv("HOME") or ""
+end
+
+function obj:_split_posix_path(path)
+    local parts = {}
+    for segment in string.gmatch(path or "", "[^/]+") do
+        table.insert(parts, segment)
+    end
+    return parts
+end
+
+function obj:_format_tail_path(path, component_count)
+    path = self:_normalize_posix_path(path)
+    if not path then
+        return ""
+    end
+
+    local parts = self:_split_posix_path(path)
+    if #parts == 0 then
+        return "/"
+    end
+
+    component_count = math.max(1, math.floor(component_count or 2))
+    if #parts <= component_count then
+        return path
+    end
+
+    local tail_parts = {}
+    for index = #parts - component_count + 1, #parts do
+        table.insert(tail_parts, parts[index])
+    end
+
+    return table.concat(tail_parts, "/")
+end
+
+function obj:_format_home_relative_path(path, use_tilde)
+    path = self:_normalize_posix_path(path)
+    if not path then
+        return ""
+    end
+
+    local home = self:_get_home_directory()
+    if home == "" then
+        return path
+    end
+
+    if path == home then
+        return use_tilde and "~" or "."
+    end
+
+    local prefix = home .. "/"
+    if path:sub(1, #prefix) == prefix then
+        local suffix = path:sub(#prefix + 1)
+        return use_tilde and ("~/" .. suffix) or suffix
+    end
+
+    return path
+end
+
+function obj:_format_volume_relative_path(path)
+    path = self:_normalize_posix_path(path)
+    if not path then
+        return ""
+    end
+
+    local volume_name, suffix = path:match("^/Volumes/([^/]+)/(.*)$")
+    if volume_name and suffix and suffix ~= "" then
+        return volume_name .. "/" .. suffix
+    end
+
+    if volume_name then
+        return volume_name
+    end
+
+    return path
+end
+
+function obj:_format_profile_path(path)
+    path = self:_normalize_posix_path(path)
+    if not path then
+        return ""
+    end
+
+    local mode = string.lower(tostring(self.path_profile_menu_display_mode or "smart"))
+    local tail_components = self.path_profile_menu_tail_components or 2
+
+    if mode == "absolute" then
+        return path
+    elseif mode == "tilde" then
+        return self:_format_home_relative_path(path, true)
+    elseif mode == "home_relative" then
+        return self:_format_home_relative_path(path, false)
+    elseif mode == "basename" then
+        local basename = path:match("([^/]+)$")
+        return basename or path
+    elseif mode == "tail" or mode == "tail_n" then
+        return self:_format_tail_path(path, tail_components)
+    elseif mode == "volume_relative" then
+        return self:_format_volume_relative_path(path)
+    elseif mode == "smart" then
+        local home = self:_get_home_directory()
+        if home ~= "" and (path == home or path:sub(1, #home + 1) == home .. "/") then
+            return self:_format_home_relative_path(path, true)
+        end
+
+        if path:match("^/Volumes/") then
+            return self:_format_volume_relative_path(path)
+        end
+
+        local tail = self:_format_tail_path(path, tail_components)
+        if tail ~= "" then
+            return tail
+        end
+
+        local basename = path:match("([^/]+)$")
+        return basename or path
+    end
+
+    return path
+end
+
+function obj:_load_path_profiles()
+    self.state.path_profiles = {}
+    self.state.boot_fingerprint = self:_get_boot_fingerprint()
+
+    local storage_path = self:_resolve_profile_storage_path()
+    local file = io.open(storage_path, "r")
+    if not file then
+        return
+    end
+
+    local content = file:read("*a")
+    file:close()
+
+    local decoded = hs.json.decode(content or "")
+    if type(decoded) ~= "table" then
+        return
+    end
+
+    if decoded.boot_fingerprint ~= self.state.boot_fingerprint then
+        self:_save_path_profiles()
+        return
+    end
+
+    if type(decoded.profiles) ~= "table" then
+        return
+    end
+
+    local loaded_profiles = {}
+    for path, profile in pairs(decoded.profiles) do
+        if type(path) == "string" and type(profile) == "table"
+            and type(profile.width) == "number" and type(profile.height) == "number" then
+            loaded_profiles[path] = {
+                width = math.floor(profile.width + 0.5),
+                height = math.floor(profile.height + 0.5),
+                updated_at = profile.updated_at,
+            }
+        end
+    end
+
+    self.state.path_profiles = loaded_profiles
+end
+
+function obj:_save_path_profiles()
+    local storage_path = self:_resolve_profile_storage_path()
+    local payload = {
+        boot_fingerprint = self.state.boot_fingerprint or self:_get_boot_fingerprint(),
+        profiles = self.state.path_profiles or {},
+    }
+
+    local encoded = hs.json.encode(payload)
+    if type(encoded) ~= "string" then
+        return false
+    end
+
+    local file = io.open(storage_path, "w")
+    if not file then
+        self:_log(string.format("路径画像保存失败 | path=%s", storage_path))
+        return false
+    end
+
+    file:write(encoded)
+    file:close()
+    return true
+end
+
+function obj:_set_path_profile(path, width, height, reason)
+    path = self:_normalize_posix_path(path)
+    if not path or width <= 0 or height <= 0 then
+        return false
+    end
+
+    self.state.path_profiles[path] = {
+        width = math.floor(width + 0.5),
+        height = math.floor(height + 0.5),
+        updated_at = os.time(),
+    }
+    self.state.last_observed_path_sizes[path] = {
+        width = math.floor(width + 0.5),
+        height = math.floor(height + 0.5),
+        updated_at = os.time(),
+    }
+    self:_save_path_profiles()
+    self:_log(string.format("记录路径画像 | 触发=%s | path=%s | size=%dx%d", reason or "unknown", path, width, height))
+    return true
+end
+
+function obj:_delete_path_profile(path, reason)
+    path = self:_normalize_posix_path(path)
+    if not path then
+        return false
+    end
+
+    if not self.state.path_profiles[path] then
+        return false
+    end
+
+    self.state.path_profiles[path] = nil
+    self.state.last_observed_path_sizes[path] = nil
+    self:_save_path_profiles()
+    self:_log(string.format("删除路径画像 | 触发=%s | path=%s", reason or "unknown", path))
+    return true
+end
+
+function obj:_clear_all_path_profiles(reason)
+    self.state.path_profiles = {}
+    self.state.last_observed_path_sizes = {}
+    self:_save_path_profiles()
+    self:_log(string.format("清空全部路径画像 | 触发=%s", reason or "unknown"))
+    return true
+end
+
+function obj:_get_sorted_profile_paths()
+    local paths = {}
+    for path, _ in pairs(self.state.path_profiles or {}) do
+        table.insert(paths, path)
+    end
+    table.sort(paths)
+    return paths
+end
+
+function obj:_build_path_profile_menu()
+    local items = {}
+    local paths = self:_get_sorted_profile_paths()
+
+    if #paths == 0 then
+        table.insert(items, {
+            title = "暂无记录",
+            disabled = true,
+        })
+    else
+        for _, path in ipairs(paths) do
+            local display_path = self:_format_profile_path(path)
+            if display_path == "" then
+                display_path = path
+            end
+
+            table.insert(items, {
+                title = display_path,
+                checked = (path == self.state.current_front_path),
+                fn = function()
+                    self:_delete_path_profile(path, "menu click")
+                    self:_refresh_path_profile_menubar()
+                end,
+            })
+        end
+    end
+
+    table.insert(items, { title = "-" })
+    table.insert(items, {
+        title = "清除所有路径画像",
+        fn = function()
+            self:_clear_all_path_profiles("menu clear all")
+            self:_refresh_path_profile_menubar()
+        end,
+    })
+
+    return items
+end
+
+function obj:_refresh_path_profile_menubar()
+    if not self.state.profile_menubar then
+        return
+    end
+
+    self.state.profile_menubar:setTitle(self.path_profile_menubar_title or "")
+    self.state.profile_menubar:setTooltip(self.path_profile_menubar_tooltip or "路径画像")
+    self.state.profile_menubar:setMenu(self:_build_path_profile_menu())
+end
+
+function obj:_setup_path_profile_menubar()
+    if not self.enable_path_profile_menubar then
+        if self.state.profile_menubar then
+            self.state.profile_menubar:delete()
+            self.state.profile_menubar = nil
+        end
+        return
+    end
+
+    if not self.state.profile_menubar then
+        self.state.profile_menubar = hs.menubar.new()
+    end
+
+    self:_refresh_path_profile_menubar()
+end
+
+function obj:_extract_front_window_geometry()
+    local script = [[
+        tell application "Finder"
+            if (count of windows) is 0 then
+                return "NO_WINDOW"
+            end if
+            try
+                set p to POSIX path of (target of front window as alias)
+                set b to bounds of front window
+                return p & "||" & (item 1 of b as text) & "," & (item 2 of b as text) & "," & (item 3 of b as text) & "," & (item 4 of b as text)
+            on error
+                return "UNKNOWN_TARGET"
+            end try
+        end tell
+    ]]
+
+    local ok, packed = self:_run_applescript(script)
+    if not ok or type(packed) ~= "string" or packed == "NO_WINDOW" or packed == "UNKNOWN_TARGET" then
+        return nil
+    end
+
+    local target_path, bounds_text = packed:match("^(.-)||(.+)$")
+    if not target_path or not bounds_text then
+        return nil
+    end
+
+    local x1, y1, x2, y2 = self:_parse_bounds_text(bounds_text)
+    if not x1 then
+        return nil
+    end
+
+    local width = x2 - x1
+    local height = y2 - y1
+    if width <= 0 or height <= 0 then
+        return nil
+    end
+
+    return {
+        path = self:_normalize_posix_path(target_path),
+        x = x1,
+        y = y1,
+        width = width,
+        height = height,
+    }
+end
+
+function obj:_update_current_front_context(now_ts)
+    local geometry = self:_extract_front_window_geometry()
+    if not geometry then
+        self.state.current_front_path = nil
+        self.state.current_front_window_size = nil
+        return nil
+    end
+
+    self.state.current_front_path = geometry.path
+    self.state.current_front_window_size = {
+        width = geometry.width,
+        height = geometry.height,
+    }
+
+    return geometry, self.state.last_observed_path_sizes[geometry.path]
+end
+
+function obj:_maybe_learn_front_window_profile(now_ts)
+    if not self.enable_path_profiles then
+        return
+    end
+
+    if self.state.current_front_path == nil then
+        return
+    end
+
+    if self.skip_disk_image_window and self:_is_front_window_disk_image_volume(self.state.current_front_path) then
+        return
+    end
+
+    if self.state.last_layout_adjust_at and (now_ts - self.state.last_layout_adjust_at) <= self.path_profile_record_suppression_seconds then
+        return
+    end
+
+    local size = self.state.current_front_window_size
+    if not size then
+        return
+    end
+
+    local path = self.state.current_front_path
+    if not path then
+        return
+    end
+
+    local observed = self.state.last_observed_path_sizes[path]
+    if not observed then
+        self.state.last_observed_path_sizes[path] = {
+            width = size.width,
+            height = size.height,
+            updated_at = now_ts,
+        }
+        return
+    end
+
+    local changed = observed.width ~= size.width or observed.height ~= size.height
+    if not changed then
+        self.state.last_observed_path_sizes[path] = {
+            width = size.width,
+            height = size.height,
+            updated_at = now_ts,
+        }
+        return
+    end
+
+    self.state.last_observed_path_sizes[path] = {
+        width = size.width,
+        height = size.height,
+        updated_at = now_ts,
+    }
+    self:_set_path_profile(path, size.width, size.height, "window resized")
 end
 
 function obj:_run_applescript(script)
@@ -144,12 +611,12 @@ function obj:_get_front_window_target_path()
     return nil
 end
 
-function obj:_is_front_window_disk_image_volume()
+function obj:_is_front_window_disk_image_volume(target_path)
     if not self.skip_disk_image_window then
         return false
     end
 
-    local target_path = self:_get_front_window_target_path()
+    target_path = target_path or self:_get_front_window_target_path()
     if not target_path or target_path == "NO_WINDOW" or target_path == "UNKNOWN_TARGET" then
         return false
     end
@@ -163,6 +630,11 @@ function obj:_is_front_window_disk_image_volume()
     local volume_root = target_path:match("^(/Volumes/[^/]+)")
     if not volume_root then
         return false
+    end
+
+    local cached = self.state.disk_image_volume_cache[volume_root]
+    if cached ~= nil then
+        return cached
     end
 
     local quoted_path = string.format("%q", volume_root)
@@ -185,6 +657,7 @@ function obj:_is_front_window_disk_image_volume()
     local bus_protocol = read_protocol_key("BusProtocol")
 
     local is_disk_image = (protocol == "Disk Image") or (bus_protocol == "Disk Image")
+    self.state.disk_image_volume_cache[volume_root] = is_disk_image
     self:_log(string.format(
         "dmg 识别 | target=%s | volume=%s | Protocol=%s | BusProtocol=%s | is_dmg=%s",
         target_path,
@@ -291,43 +764,96 @@ function obj:_apply_layout_once(reason)
         return false
     end
 
-    if self:_is_front_window_disk_image_volume() then
-        self:_log(string.format("跳过调整 | 触发=%s | 原因=当前窗口属于 dmg 挂载卷", reason or "unknown"))
+    local geometry = self:_extract_front_window_geometry()
+    if not geometry then
+        self:_log(string.format("调整跳过 | 触发=%s | 原因=当前没有可用的 Finder 窗口", reason or "unknown"))
+        return false
+    end
+
+    if self:_is_front_window_disk_image_volume(geometry.path) then
+        self:_log(string.format("跳过调整 | 触发=%s | 原因=当前窗口属于 dmg 挂载卷 | path=%s", reason or "unknown", geometry.path or "unknown"))
         return true
     end
 
-    local frame = self:_calculate_target_frame(target_screen)
-    local x1, y1, x2, y2 = self:_frame_to_finder_bounds(frame)
-    local target_bounds = {x1 = x1, y1 = y1, x2 = x2, y2 = y2}
+    local path_profile = nil
+    if self.enable_path_profiles and geometry.path then
+        path_profile = self.state.path_profiles[geometry.path]
+    end
 
-    -- 仅按窗口大小判断是否需要调整：大小一致时不改位置。
-    local matched_before, detail_before = self:_check_window_size(target_bounds)
-    if matched_before then
+    local target_bounds = nil
+    local apply_script = nil
+
+    if path_profile then
+        local target_width = path_profile.width
+        local target_height = path_profile.height
+        target_bounds = {
+            x1 = geometry.x,
+            y1 = geometry.y,
+            x2 = geometry.x + target_width,
+            y2 = geometry.y + target_height,
+        }
+
+        local matched_before, detail_before = self:_check_window_size(target_bounds)
+        if matched_before then
+            self:_log(string.format(
+                "跳过调整 | 触发=%s | path=%s | 原因=路径画像大小已匹配 | %s",
+                reason or "unknown",
+                geometry.path,
+                detail_before
+            ))
+            return true
+        end
+
         self:_log(string.format(
-            "跳过调整 | 触发=%s | 原因=窗口大小已匹配（位置允许不同） | %s",
+            "执行调整 | 触发=%s | path=%s | 来源=路径画像 | %s",
+            reason or "unknown",
+            geometry.path,
+            detail_before
+        ))
+
+        apply_script = string.format([[
+            tell application "Finder"
+                if (count of windows) > 0 then
+                    set bounds of front window to {%d, %d, %d, %d}
+                    return "OK"
+                end if
+                return "NO_WINDOW"
+            end tell
+        ]], geometry.x, geometry.y, geometry.x + target_width, geometry.y + target_height)
+    else
+        local frame = self:_calculate_target_frame(target_screen)
+        local x1, y1, x2, y2 = self:_frame_to_finder_bounds(frame)
+        target_bounds = {x1 = x1, y1 = y1, x2 = x2, y2 = y2}
+
+        -- 仅按窗口大小判断是否需要调整：大小一致时不改位置。
+        local matched_before, detail_before = self:_check_window_size(target_bounds)
+        if matched_before then
+            self:_log(string.format(
+                "跳过调整 | 触发=%s | 原因=窗口大小已匹配（位置允许不同） | %s",
+                reason or "unknown",
+                detail_before
+            ))
+            return true
+        end
+
+        self:_log(string.format(
+            "执行调整 | 触发=%s | 来源=全局默认 | %s",
             reason or "unknown",
             detail_before
         ))
-        return true
+
+        apply_script = string.format([[
+            tell application "Finder"
+                if (count of windows) > 0 then
+                    set bounds of front window to {%d, %d, %d, %d}
+                    return "OK"
+                end if
+                return "NO_WINDOW"
+            end tell
+        ]], x1, y1, x2, y2)
     end
 
-    self:_log(string.format(
-        "执行调整 | 触发=%s | 原因=窗口大小未匹配 | %s",
-        reason or "unknown",
-        detail_before
-    ))
-
-    local script = string.format([[
-        tell application "Finder"
-            if (count of windows) > 0 then
-                set bounds of front window to {%d, %d, %d, %d}
-                return "OK"
-            end if
-            return "NO_WINDOW"
-        end tell
-    ]], x1, y1, x2, y2)
-
-    local ok, result = self:_run_applescript(script)
+    local ok, result = self:_run_applescript(apply_script)
     if not ok then
         self:_log(string.format("调整失败 | 触发=%s | 原因=AppleScript 执行失败", reason or "unknown"))
         return false
@@ -345,6 +871,14 @@ function obj:_apply_layout_once(reason)
 
     local matched_after, detail_after = self:_check_window_size(target_bounds)
     if matched_after then
+        self.state.last_layout_adjust_at = hs.timer.secondsSinceEpoch()
+        if self.enable_path_profiles and geometry.path then
+            self.state.last_observed_path_sizes[geometry.path] = {
+                width = target_bounds.x2 - target_bounds.x1,
+                height = target_bounds.y2 - target_bounds.y1,
+                updated_at = self.state.last_layout_adjust_at,
+            }
+        end
         self:_log(string.format("调整完成 | 触发=%s | 结果=窗口大小已匹配 | %s", reason or "unknown", detail_after))
         return true
     end
@@ -383,6 +917,20 @@ end
 function obj:_on_poll_tick()
     local count = self:_finder_window_count()
     local now_ts = hs.timer.secondsSinceEpoch()
+
+    if count and count > 0 then
+        self:_update_current_front_context(now_ts)
+        self:_maybe_learn_front_window_profile(now_ts)
+        self:_refresh_path_profile_menubar()
+    else
+        local had_front_path = self.state.current_front_path ~= nil
+        self.state.current_front_path = nil
+        self.state.current_front_window_size = nil
+        if had_front_path then
+            self:_refresh_path_profile_menubar()
+        end
+    end
+
     local in_activation_window = self:_is_in_activation_window(now_ts)
 
     local changed = false
@@ -450,6 +998,38 @@ function obj:apply_config(config)
         self.min_queue_interval = config.min_queue_interval
     end
 
+    if type(config.enable_path_profiles) == "boolean" then
+        self.enable_path_profiles = config.enable_path_profiles
+    end
+
+    if type(config.path_profile_storage_path) == "string" and config.path_profile_storage_path ~= "" then
+        self.path_profile_storage_path = config.path_profile_storage_path
+    end
+
+    if type(config.path_profile_record_suppression_seconds) == "number" and config.path_profile_record_suppression_seconds >= 0 then
+        self.path_profile_record_suppression_seconds = config.path_profile_record_suppression_seconds
+    end
+
+    if type(config.enable_path_profile_menubar) == "boolean" then
+        self.enable_path_profile_menubar = config.enable_path_profile_menubar
+    end
+
+    if type(config.path_profile_menubar_title) == "string" then
+        self.path_profile_menubar_title = config.path_profile_menubar_title
+    end
+
+    if type(config.path_profile_menubar_tooltip) == "string" then
+        self.path_profile_menubar_tooltip = config.path_profile_menubar_tooltip
+    end
+
+    if type(config.path_profile_menu_display_mode) == "string" and config.path_profile_menu_display_mode ~= "" then
+        self.path_profile_menu_display_mode = config.path_profile_menu_display_mode
+    end
+
+    if type(config.path_profile_menu_tail_components) == "number" and config.path_profile_menu_tail_components >= 1 then
+        self.path_profile_menu_tail_components = config.path_profile_menu_tail_components
+    end
+
     if type(config.enable_aspect_adaptive_width) == "boolean" then
         self.enable_aspect_adaptive_width = config.enable_aspect_adaptive_width
     end
@@ -491,6 +1071,9 @@ function obj:start()
         self:init()
     end
 
+    self:_load_path_profiles()
+    self:_setup_path_profile_menubar()
+
     self.state.app_watcher = hs.application.watcher.new(function(app_name, event_type)
         if app_name == "Finder" then
             self:_on_finder_app_event(event_type)
@@ -524,6 +1107,11 @@ function obj:stop()
     if self.state.app_watcher then
         self.state.app_watcher:stop()
         self.state.app_watcher = nil
+    end
+
+    if self.state.profile_menubar then
+        self.state.profile_menubar:delete()
+        self.state.profile_menubar = nil
     end
 
     self._started = false

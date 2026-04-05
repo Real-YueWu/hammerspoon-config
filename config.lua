@@ -74,6 +74,29 @@ GlobalConfig = {
         -- 打开 dmg 形成的卷窗口时，跳过尺寸调整。
         skip_disk_image_window = true,
 
+        -- 是否启用路径画像学习与应用。
+        enable_path_profiles = true,
+
+        -- 路径画像存储文件，建议使用 /tmp，重启后会自然失效。
+        path_profile_storage_path = "/tmp/finder_window_layout_profiles.json",
+
+        -- 手动修改窗口后，学习新尺寸前的等待时间（秒）。
+        path_profile_record_suppression_seconds = 1.0,
+
+        -- 路径画像图标是否显示在状态栏。
+        enable_path_profile_menubar = true,
+
+        -- 状态栏图标/标题样式。
+        path_profile_menubar_title = "FW 🗂",
+        path_profile_menubar_tooltip = "路径画像",
+
+        -- 路径在状态栏菜单中的显示模式。
+        -- 可选：absolute, tilde, home_relative, basename, tail, volume_relative, smart
+        path_profile_menu_display_mode = "smart",
+
+        -- tail / smart 模式下，显示末尾多少级目录。
+        path_profile_menu_tail_components = 2,
+
         debug = true,
     },
 }
