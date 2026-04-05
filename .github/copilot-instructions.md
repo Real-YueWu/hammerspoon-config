@@ -91,5 +91,5 @@ spoon.SpoonInstall:andUse(
     1. **Planning Agent**: Responsible for breaking down the overall task into smaller, manageable subtasks and coordinating the efforts of the other agents.
     2. **Code Agent**: Focuses on writing and refactoring code, ensuring it adheres to the project's style and architecture guidelines.
     3. **Documentation Agent**: Responsible for maintaining clear and concise documentation, including comments in code and updates to `README.md` when necessary.
-    4. **Testing Agent**: Ensures that any new code is properly tested, either through manual testing scripts or by adding test helpers to validate functionality.
+    4. **Testing Agent**: Ensures that any new code is properly tested, either through manual testing scripts or by adding test helpers to validate functionality. You HAVE TO confirm with the testing agent that the code is correct and meets the requirements. Each new feature or bug fix should be tested at least 3 times with different test cases to ensure reliability before being considered complete. 
 - DO NOT finish the task and output the final code until the testing agent confirms the code is correct and meets the requirements. If the code is not correct, the testing agent should provide feedback and suggestions for improvement, and the code agent should make the necessary changes before proceeding to the next step.
