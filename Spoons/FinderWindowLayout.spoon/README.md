@@ -8,6 +8,11 @@
 - 若大小已匹配：跳过调整，不修改窗口位置。
 - 若大小不匹配：应用默认大小和默认位置。
 
+新增策略：
+
+- 会根据当前屏幕比例自动修正窗口宽度，以保持不同屏幕下的窗口长宽比一致。
+- 当当前 Finder 窗口是 dmg 挂载卷窗口时，跳过尺寸调整，保留其预设比例。
+
 低开销触发策略：
 
 - 轮询不再因 Finder 前台而“总是触发”。
@@ -39,8 +44,12 @@ GlobalConfig = {
                 retry_delays = {0, 0.25},
         poll_interval = 0.6,
         match_tolerance = 2,
+                enable_aspect_adaptive_width = true,
+                reference_screen_aspect_ratio = 16 / 9,
+                max_adaptive_width_ratio = 0.95,
                 activation_window_seconds = 1.5,
                 min_queue_interval = 0.30,
+                skip_disk_image_window = true,
         debug = true,
     },
 }
@@ -125,6 +134,44 @@ GlobalConfig = {
 - 可能后果：
   - 容差太小可能导致“几乎一样也反复调整”。
   - 容差太大可能接受明显偏差，导致窗口大小长期不精确。
+
+### `enable_aspect_adaptive_width = true`
+
+- 含义：是否按当前屏幕比例自动修正窗口宽度。
+- 调整影响：
+  - `true`：不同屏幕比例下可保持窗口长宽比更一致。
+  - `false`：始终使用 `unit_rect.w` 固定宽度比例。
+- 可能后果：
+  - 关闭后在 16:10、3:2 等屏幕上可能出现视觉比例失衡。
+
+### `reference_screen_aspect_ratio = 16 / 9`
+
+- 含义：基准屏幕比例。当前 `unit_rect` 默认值按这个比例进行换算。
+- 调整影响：
+  - 提高该值：同屏下计算出的目标宽度会更宽。
+  - 降低该值：同屏下计算出的目标宽度会更窄。
+- 可能后果：
+  - 与你实际主要工作屏比例偏差太大时，跨屏一致性会变差。
+
+### `max_adaptive_width_ratio = 0.95`
+
+- 含义：自适应宽度比例上限，防止在某些屏幕上过宽。
+- 调整影响：
+  - 更大：允许更宽窗口。
+  - 更小：更保守，避免贴边。
+- 可能后果：
+  - 过小会限制自适应效果，导致窗口偏窄。
+
+### `skip_disk_image_window = true`
+
+- 含义：当前窗口若属于 dmg 挂载卷，则跳过调整。
+- 识别方式：按卷根路径匹配是否属于 `hdiutil` 报告的磁盘镜像挂载点，而不是简单判断是否在 `/Volumes`。
+- 调整影响：
+  - `true`：保留 dmg 预设窗口比例。
+  - 外接磁盘（即使也在 `/Volumes` 下）仍会按通用规则调整。
+  - `false`：dmg 窗口也会按通用规则调整。
+- 可能后果：
+  - 关闭后，某些安装镜像的引导窗口布局会被改写。
 
 ### `debug = false`
 

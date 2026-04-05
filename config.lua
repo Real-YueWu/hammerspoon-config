@@ -56,6 +56,24 @@ GlobalConfig = {
         -- 判断窗口已匹配目标布局时的像素容差。
         match_tolerance = 2,
 
+        -- 在不同屏幕比例下自适应宽度，保持窗口长宽比一致。
+        enable_aspect_adaptive_width = true,
+
+        -- 参考屏幕比例（当前参数基于 16:9 调校）。
+        reference_screen_aspect_ratio = 16 / 9,
+
+        -- 自适应宽度比例上限，防止超宽屏下窗口过宽。
+        max_adaptive_width_ratio = 0.95,
+
+        -- Finder 激活后短时触发窗口（秒）。
+        activation_window_seconds = 1.5,
+
+        -- 最小排队间隔（秒），用于防抖。
+        min_queue_interval = 0.30,
+
+        -- 打开 dmg 形成的卷窗口时，跳过尺寸调整。
+        skip_disk_image_window = true,
+
         debug = true,
     },
 }

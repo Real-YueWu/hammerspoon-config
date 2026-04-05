@@ -26,6 +26,10 @@ obj.poll_interval = 0.6
 obj.match_tolerance = 2
 obj.activation_window_seconds = 1.5
 obj.min_queue_interval = 0.30
+obj.enable_aspect_adaptive_width = true
+obj.reference_screen_aspect_ratio = 16 / 9
+obj.max_adaptive_width_ratio = 0.95
+obj.skip_disk_image_window = true
 obj.debug = false
 
 local function shallow_copy_table(value)
@@ -96,13 +100,101 @@ end
 function obj:_calculate_target_frame(screen)
     local screen_frame = screen:frame()
     local unit = self.unit_rect
+    local width_ratio = unit.w
+
+    if self.enable_aspect_adaptive_width and self.reference_screen_aspect_ratio > 0 then
+        local current_aspect = screen_frame.w / screen_frame.h
+        if current_aspect > 0 then
+            width_ratio = (self.reference_screen_aspect_ratio * unit.w) / current_aspect
+            if width_ratio < 0 then
+                width_ratio = 0
+            elseif width_ratio > self.max_adaptive_width_ratio then
+                width_ratio = self.max_adaptive_width_ratio
+            end
+        end
+    end
 
     return {
         x = screen_frame.x + (screen_frame.w * unit.x),
         y = screen_frame.y + (screen_frame.h * unit.y),
-        w = screen_frame.w * unit.w,
+        w = screen_frame.w * width_ratio,
         h = screen_frame.h * unit.h,
     }
+end
+
+function obj:_get_front_window_target_path()
+    local script = [[
+        tell application "Finder"
+            if (count of windows) is 0 then
+                return "NO_WINDOW"
+            end if
+            try
+                set p to POSIX path of (target of front window as alias)
+                return p
+            on error
+                return "UNKNOWN_TARGET"
+            end try
+        end tell
+    ]]
+
+    local ok, result = self:_run_applescript(script)
+    if ok and type(result) == "string" then
+        return result
+    end
+    return nil
+end
+
+function obj:_is_front_window_disk_image_volume()
+    if not self.skip_disk_image_window then
+        return false
+    end
+
+    local target_path = self:_get_front_window_target_path()
+    if not target_path or target_path == "NO_WINDOW" or target_path == "UNKNOWN_TARGET" then
+        return false
+    end
+
+    if not target_path:match("^/Volumes/") then
+        return false
+    end
+
+    -- diskutil info 对 /Volumes/卷名/子目录 可能无法返回协议信息，
+    -- 统一提升到卷根路径进行识别，避免 dmg 子目录误判。
+    local volume_root = target_path:match("^(/Volumes/[^/]+)")
+    if not volume_root then
+        return false
+    end
+
+    local quoted_path = string.format("%q", volume_root)
+
+    local function read_protocol_key(key)
+        local command = "/usr/sbin/diskutil info -plist "
+            .. quoted_path
+            .. " 2>/dev/null | /usr/bin/plutil -extract "
+            .. key
+            .. " raw -o - - 2>/dev/null"
+
+        local output, status = hs.execute(command)
+        if not status then
+            return nil
+        end
+        return (output or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    end
+
+    local protocol = read_protocol_key("Protocol")
+    local bus_protocol = read_protocol_key("BusProtocol")
+
+    local is_disk_image = (protocol == "Disk Image") or (bus_protocol == "Disk Image")
+    self:_log(string.format(
+        "dmg 识别 | target=%s | volume=%s | Protocol=%s | BusProtocol=%s | is_dmg=%s",
+        target_path,
+        volume_root,
+        tostring(protocol),
+        tostring(bus_protocol),
+        tostring(is_disk_image)
+    ))
+
+    return is_disk_image
 end
 
 function obj:_frame_to_finder_bounds(frame)
@@ -197,6 +289,11 @@ function obj:_apply_layout_once(reason)
     local target_screen = self:_resolve_target_screen()
     if not target_screen then
         return false
+    end
+
+    if self:_is_front_window_disk_image_volume() then
+        self:_log(string.format("跳过调整 | 触发=%s | 原因=当前窗口属于 dmg 挂载卷", reason or "unknown"))
+        return true
     end
 
     local frame = self:_calculate_target_frame(target_screen)
@@ -351,6 +448,22 @@ function obj:apply_config(config)
 
     if type(config.min_queue_interval) == "number" and config.min_queue_interval >= 0 then
         self.min_queue_interval = config.min_queue_interval
+    end
+
+    if type(config.enable_aspect_adaptive_width) == "boolean" then
+        self.enable_aspect_adaptive_width = config.enable_aspect_adaptive_width
+    end
+
+    if type(config.reference_screen_aspect_ratio) == "number" and config.reference_screen_aspect_ratio > 0 then
+        self.reference_screen_aspect_ratio = config.reference_screen_aspect_ratio
+    end
+
+    if type(config.max_adaptive_width_ratio) == "number" and config.max_adaptive_width_ratio > 0 then
+        self.max_adaptive_width_ratio = config.max_adaptive_width_ratio
+    end
+
+    if type(config.skip_disk_image_window) == "boolean" then
+        self.skip_disk_image_window = config.skip_disk_image_window
     end
 
     if type(config.match_tolerance) == "number" and config.match_tolerance >= 0 then
