@@ -1,17 +1,21 @@
 --[[
-Author       : Yue Wu <wuyue8848@gmail.com>
-Date         : 2026-03-29 00:00:00
-LastEditors  : Yue Wu <wuyue8848@gmail.com>
-LastEditTime : 2026-03-29 00:00:00
+Author       : Yue Wu wuyue8848@gmail.com
+Date         : 2026-04-05 23:36:30
+LastEditors  : Yue Wu wuyue8848@gmail.com
+LastEditTime : 2026-04-06 07:38:02
 FilePath     : /config.lua
 Description  : 全局配置，集中管理可调参数。
 --]]
 
--- 使用全局表作为个人配置命名空间，避免散落的全局变量污染。
+--- 使用全局表作为个人配置命名空间，避免散落的全局变量污染。
 GlobalConfig = {
     hyperkey = {"cmd", "alt", "ctrl", "shift"}, -- 全局修饰键，供快捷键使用
     animationDuration = 0,
     margin = 10,
+
+--------------------------------------------------------------------------------
+--- sleep_guard 相关配置，控制睡眠守护功能的行为和状态显示。
+--------------------------------------------------------------------------------
 
     sleep_guard = {
         target_monitor_names = {
@@ -34,6 +38,10 @@ GlobalConfig = {
         },
         debug = false,
     },
+
+--------------------------------------------------------------------------------
+--- finder_window_layout 相关配置，控制 Finder 窗口布局调整的行为和路径画像功能。
+--------------------------------------------------------------------------------
 
     finder_window_layout = {
         -- "main" 表示主屏，也可填具体显示器名称。
@@ -97,7 +105,7 @@ GlobalConfig = {
         -- tail / smart 模式下，显示末尾多少级目录。
         path_profile_menu_tail_components = 2,
 
-        debug = true,
+        debug = false,
     },
 }
 

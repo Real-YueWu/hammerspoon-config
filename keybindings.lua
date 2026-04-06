@@ -1,8 +1,8 @@
 --[[
-Author       : Yue Wu <wuyue8848@gmail.com>
-Date         : 2026-03-29 00:00:00
-LastEditors  : Yue Wu <wuyue8848@gmail.com>
-LastEditTime : 2026-03-29 00:00:00
+Author       : Yue Wu wuyue8848@gmail.com
+Date         : 2026-03-29 12:41:54
+LastEditors  : Yue Wu wuyue8848@gmail.com
+LastEditTime : 2026-04-06 07:38:44
 FilePath     : /keybindings.lua
 Description  : 全局快捷键定义。
 --]]

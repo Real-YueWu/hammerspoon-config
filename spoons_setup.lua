@@ -1,8 +1,8 @@
 --[[
-Author       : Yue Wu <wuyue8848@gmail.com>
-Date         : 2026-03-29 00:00:00
-LastEditors  : Yue Wu <wuyue8848@gmail.com>
-LastEditTime : 2026-03-29 00:00:00
+Author       : Yue Wu wuyue8848@gmail.com
+Date         : 2026-03-29 12:00:02
+LastEditors  : Yue Wu wuyue8848@gmail.com
+LastEditTime : 2026-04-06 07:39:06
 FilePath     : /spoons_setup.lua
 Description  : Spoon 统一加载入口，使用 SpoonInstall 管理插件加载。
 --]]

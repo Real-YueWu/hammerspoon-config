@@ -9,7 +9,7 @@
 --- * status_tokens
 --- * debug
 
----@diagnostic disable: undefined-field
+--- @diagnostic disable: undefined-field
 
 local obj = {}
 obj.__index = obj

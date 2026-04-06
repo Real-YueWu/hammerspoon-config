@@ -1,8 +1,8 @@
 --[[
-Author       : Yue Wu <wuyue8848@gmail.com>
+Author       : Yue Wu wuyue8848@gmail.com
 Date         : 2026-03-21 22:52:02
-LastEditors  : Yue Wu <wuyue8848@gmail.com>
-LastEditTime : 2026-03-29 00:00:00
+LastEditors  : Yue Wu wuyue8848@gmail.com
+LastEditTime : 2026-04-06 07:38:27
 FilePath     : /init.lua
 Description  : Hammerspoon 配置入口，按顺序加载配置、Spoon 与全局快捷键。
 --]]

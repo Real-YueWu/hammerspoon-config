@@ -3,7 +3,7 @@
 --- 统一控制 Finder 窗口在打开时的默认大小与位置。
 --- 布局设置与尺寸查询均通过 AppleScript 完成，避免 hs.window 行为差异。
 
----@diagnostic disable: undefined-field
+--- @diagnostic disable: undefined-field
 
 local obj = {}
 obj.__index = obj
